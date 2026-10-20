@@ -162,6 +162,14 @@ also excludes virtiofsd.
 
 The sandboxd submodule's runtime manifest is the source of truth for the gVisor, runc, and Firecracker releases used by both sandboxd E2E and AKernel packaging. Test an unreleased runtime by checking out the sandboxd commit that pins it rather than overriding manifest fields from the AKernel build. Keep sandboxd's pooled-TAP contract and the matching gVisor compatibility patches validated together when upgrading.
 
+For local integration of an unpublished complete gVisor archive, the separate
+`builder/gvisor-candidate.Dockerfile` verifies its SHA-512 and all executable
+architectures before replacing the complete runtime bundle in a base image.
+It labels the result as a candidate and does not override the production build
+manifest. Keep its contract documented in `builder/README.md`; candidate tests
+do not authorize a production release pin before promotion. Managed tmpfs
+reload coverage is in `sdk/python/examples/file_backed_tmpfs_reload.py`.
+
 Native Linux/arm64 builds support the `execd` runtime profile with runsc and optional runc. Set `AKERNEL_TARGETARCH=arm64`, `AKERNEL_ENABLE_KATA=false`, and `AKERNEL_ENABLE_FIRECRACKER=false`; use `AKERNEL_ENABLE_RUNC=true` to include runc. ARM64 requires explicit ADX platform and Execd archive URL/checksum pairs matching its architecture, and rejects VM payloads and NVIDIA GPU requests. Builds require Docker BuildKit. The target precedence is explicit `AKERNEL_TARGETARCH`, then a supported single-platform `DOCKER_DEFAULT_PLATFORM`, then the stable `amd64` default; never infer the builder's architecture from the Docker client's host. Explicit runtime flags override the selected deployment profile, which overrides defaults. Validate the merged flags, release pins, and URL/checksum override pairs before either Docker build.
 
 The build selects architecture-matched gVisor and runc pins from the sandboxd manifest and distill-fs pins from `builder/distill-fs-versions.env`, explicitly sets both Docker build platforms, and passes the target architecture to sandboxd compilation. Check downloaded executable ELF headers against the target architecture with `builder/scripts/verify-elf-arch.sh`; checksum verification, manifest claims, or successful execution under emulation do not establish architecture. Keep the ADX platform and Execd archives from the same release, and the collector archive checksums synchronized with `OTELCOL_CONTRIB_VERSION`. Collector URL overrides require a matching checksum. `make build-helper-test` covers build arguments and ELF validation without Docker builds.
@@ -534,6 +542,12 @@ Native conversions remain under `akernel_sdk._backends`.
 `BackendOperationError` preserves optional structured service fields and the
 original cause; missing context remains `None`. Keep retry/outcome semantics
 backend-owned and document public error fields in `sdk/python/README.md`.
+
+`Sandbox.from_id(id)` reconnects through the backend without a create fallback.
+Default attached handles close only their clients; `owned=True` opts into remote
+deletion on cleanup after the caller acquires platform ownership. Failed
+attachment must never delete the existing environment. Do not infer restored
+port declarations, reverse tunnels, entrypoint handles, or owner fencing.
 
 Keep sandbox cleanup explicit through context managers or `kill()`, with
 observable, retryable deletion failures and workload exceptions preserved on

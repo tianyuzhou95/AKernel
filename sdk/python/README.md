@@ -532,6 +532,19 @@ with Sandbox(port_forwardings=[8080]) as sandbox:
 deployment operator explicitly wants the direct ADX Ingress address instead of the
 public gateway.
 
+## Reconnect after a controller restart
+
+`Sandbox.from_id(sandbox_id)` opens an existing running Sandbox without issuing a create request. A missing or non-running environment fails attachment; it is never replaced with a fresh environment. Commands, files, PTY and reload use the original logical identity.
+
+```python
+with Sandbox.from_id(saved_sandbox_id) as sandbox:
+    print(sandbox.commands.run("printf reconnected").stdout)
+```
+
+By default, context exit and `kill()` close only the attached handle's clients. After your platform has acquired the owner lease/fence, use `Sandbox.from_id(saved_sandbox_id, owned=True)` when this handle should also delete the remote environment on cleanup. The flag does not acquire ownership or fence another controller. Failed attachment never deletes the existing environment, even with `owned=True`.
+
+Creation-time port declarations, reverse tunnels and entrypoint handles are not reconstructed by attachment. It does not resume a stopped environment or restart an Agent. Model replay, external Trial state and ownership remain platform responsibilities.
+
 ## Local failover and reload
 
 `Sandbox(failover=True)` opts into same-node recovery of the same logical
@@ -564,6 +577,12 @@ AKERNEL_TEST_RUNTIME=runsc python examples/failover_reload.py
 
 See [`examples/failover_reload.py`](./examples/failover_reload.py) for the
 internal trigger used during integration.
+
+### Managed file-backed tmpfs integration
+
+A compatible runsc node can opt into managed writable mounts through `extra_config={"fileBackedTmpfsMounts": [{"target": "/var/lib/managed-work", "sizeMB": 64}]}`. Their capacity is reserved from the Sandbox writable-storage limit, leaving capacity for the root. This is a runtime-owned option, not a new public checkpoint API. It requires matching sandboxd/gVisor support and a reflink-capable storage layout; the default pinned runtime and standalone loop-backed ext4 profile do not satisfy these prerequisites.
+
+The maintained [managed-mount reload example](examples/file_backed_tmpfs_reload.py) exercises two restores of the same point and verifies root contents, mount contents, and hardlinks. See the [local candidate build guide](../../builder/README.md#local-gvisor-candidate-integration) for unpublished integration builds and release gates.
 
 ## Reverse tunnels
 

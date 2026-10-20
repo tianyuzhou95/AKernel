@@ -76,3 +76,23 @@ make standalone AKERNEL_BUILD_PROXY=true
 `AKERNEL_BUILD_NETWORK` accepts `default` (the default) or `host`. Selecting `host` passes `--network host` to both builds, allowing RUN instructions to reach host-local services, including a localhost proxy with OrbStack. These options affect image-build downloads only; standalone containers and sandbox traffic retain their deployment settings.
 
 OrbStack can follow [macOS proxy settings](https://docs.orbstack.dev/docker/network) independently of container environment variables. An empty proxy environment or `curl --noproxy '*'` alone does not establish a direct outbound connection. Build and standalone helpers do not change host-wide proxy settings.
+
+
+## Local gVisor candidate integration
+
+`builder/gvisor-candidate.Dockerfile` overlays a complete, checksum-verified gVisor candidate onto an already built AKernel image for local integration testing. It verifies every executable's target architecture and replaces runsc, the shim, and all four adjacent helpers together. The resulting image is explicitly labeled `unpublished-candidate`; this does not change the normal build's sandboxd-owned runtime manifest or publish a release.
+
+Provide a directory containing `gvisor-amd64.tar.bz2` or `gvisor-arm64.tar.bz2`, the archive's SHA-512, and its source revision. Pin the base image by digest or local image ID for repeatable validation:
+
+```sh
+docker build --platform linux/amd64 \
+  --build-context gvisor-candidate="$CANDIDATE_DIR" \
+  --build-arg AKERNEL_CANDIDATE_BASE_IMAGE="$BASE_IMAGE" \
+  --build-arg GVISOR_CANDIDATE_SHA512="$CANDIDATE_SHA512" \
+  --build-arg GVISOR_CANDIDATE_REVISION="$CANDIDATE_REVISION" \
+  -f builder/gvisor-candidate.Dockerfile -t akernel-local:candidate .
+```
+
+Managed file-backed tmpfs requires compatible gVisor and sandboxd code together. The currently pinned `.4` gVisor release does not provide this complete opt-in path. Its live filestore and checkpoint directories must share a reflink-capable filesystem: the standalone template's loop-backed ext4 default is unsuitable. Use an operator-managed template with an empty `plugin.runtime.filestore_dir_size` and provision the persistent data directory on a compatible filesystem before starting an empty node. Never change a running node's storage layout.
+
+Run `sdk/python/examples/file_backed_tmpfs_reload.py` against the candidate to verify repeated rollback of both root and managed-mount data plus hardlink identity. Complete runtime compatibility and standalone E2E gates before promotion. Promote the tested archive unchanged and only then update sandboxd's release URL/checksum manifest for production packaging.

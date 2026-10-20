@@ -340,8 +340,8 @@ class Sandbox:
         self._reverse_tunnel = reverse_tunnel
         self._forwarded_ports = set(ports)
         self._image = image
-        self._cpu = cpu
-        self._memory = memory
+        self._cpu: int | None = cpu
+        self._memory: int | None = memory
         self._xpu = normalized_xpu
         self._storage_mb = storage_mb
         self._inherit_entrypoint = inherit_entrypoint
@@ -409,6 +409,55 @@ class Sandbox:
                 logger.warning(
                     "failed to close a partially initialized sandbox session",
                     exc_info=True,
+                )
+            raise
+
+    @classmethod
+    def from_id(cls, sandbox_id: str, *, owned: bool = False) -> Sandbox:
+        """Attach to an existing running sandbox without creating or starting it.
+
+        By default, kill/context exit closes only this handle's local clients.
+        Set owned=True only after acquiring platform ownership to also delete
+        the environment on cleanup. This flag does not acquire a lease/fence.
+        Creation-time ports, reverse tunnels and entrypoint handles are not
+        reconstructed; commands, files, PTY and reload operate on the existing ID.
+        """
+        if not isinstance(sandbox_id, str) or not sandbox_id.strip():
+            raise ValueError("sandbox_id must be a non-empty string")
+        if not isinstance(owned, bool):
+            raise TypeError("owned must be a boolean")
+        session = load_backend().attach(sandbox_id)
+        instance = cls.__new__(cls)
+        instance._session = session
+        instance._startup_command = None
+        instance._pty = None
+        instance._closed = False
+        instance._terminated = not owned
+        instance._reverse_tunnel = None
+        instance._forwarded_ports = set()
+        instance._inherit_entrypoint = False
+        try:
+            info = session.get_info()
+            if session.id != sandbox_id:
+                raise RuntimeError("attachment returned a different sandbox identity")
+            instance._id = session.id
+            instance._image = info.image
+            instance._cpu = info.cpu
+            instance._memory = info.memory
+            instance._xpu = info.xpu
+            instance._storage_mb = info.storage_mb
+            instance._files = Filesystem(session.files)
+            instance._commands = Commands(session.commands)
+            instance._pty = Pty(instance._id, driver=session.pty)
+            return instance
+        except Exception:
+            # A failed attachment never deletes the pre-existing environment,
+            # even when the caller requested ownership for the returned handle.
+            try:
+                session.close()
+            except Exception:
+                logger.warning(
+                    "failed to close incomplete sandbox attachment", exc_info=True
                 )
             raise
 

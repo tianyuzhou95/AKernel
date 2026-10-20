@@ -192,10 +192,9 @@ def _route_read_retryable(error: Exception) -> bool:
     for _ in range(4):
         if cause is None:
             break
-        if (
-            isinstance(cause, adx_environment.EnvironmentError)
-            and getattr(cause, "status_code", None) in (409, 503)
-        ):
+        if isinstance(cause, adx_environment.EnvironmentError) and getattr(
+            cause, "status_code", None
+        ) in (409, 503):
             return getattr(cause, "retry", None) != "never"
         cause = cause.__cause__
     return False
@@ -404,7 +403,7 @@ class _Session:
     def __init__(
         self,
         sandbox: Any,
-        spec: SandboxSpec,
+        spec: SandboxSpec | None,
         connection: Any,
     ) -> None:
         self.id = str(sandbox.id)
@@ -437,8 +436,8 @@ class _Session:
             cpu=value.cpu,
             memory=value.memory,
             image=image or None,
-            xpu=self._spec.xpu,
-            storage_mb=self._spec.storage_mb,
+            xpu=self._spec.xpu if self._spec is not None else None,
+            storage_mb=self._spec.storage_mb if self._spec is not None else None,
         )
 
     def reload(self) -> bool:
@@ -472,7 +471,7 @@ class _Session:
             return False
 
     def wait_entrypoint(self) -> int:
-        if not self._spec.inherit_entrypoint:
+        if self._spec is None or not self._spec.inherit_entrypoint:
             raise RuntimeError("inherit_entrypoint was not enabled for this sandbox")
         wait = getattr(self._sandbox, "wait_entrypoint", None)
         if not callable(wait):
@@ -490,7 +489,7 @@ class _Session:
 
     @property
     def entrypoint_exit_info(self) -> Mapping[str, object] | None:
-        if not self._spec.inherit_entrypoint:
+        if self._spec is None or not self._spec.inherit_entrypoint:
             return None
         value = getattr(self._sandbox, "entrypoint_exit_info", None)
         if value is None:
@@ -599,6 +598,24 @@ class AdxBackend:
             raise UnsupportedBackendFeatureError(
                 "Backend 'adx' requires reverse_port to equal listen_port - 1."
             )
+
+    def attach(self, sandbox_id: str) -> BackendSession:
+        """Open an existing running environment; never issue a create request."""
+        native = None
+        try:
+            native = _OwnedSandbox.from_id(sandbox_id, connection=self._connection)
+            session = _Session(native, None, self._connection)
+            session.commands.list()
+            return session
+        except Exception as error:
+            if native is not None:
+                try:
+                    native.close()
+                except Exception:
+                    logger.warning(
+                        "failed to close an incomplete attachment", exc_info=True
+                    )
+            raise _convert_error("attach sandbox", error) from error
 
     def create(self, spec: SandboxSpec) -> BackendSession:
         self._validate(spec)
